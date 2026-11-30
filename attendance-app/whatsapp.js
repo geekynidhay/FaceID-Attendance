@@ -1,12 +1,6 @@
 const path = require('path');
 const fs = require('fs');
 const QRCode = require('qrcode');
-const {
-  default: makeWASocket,
-  useMultiFileAuthState,
-  DisconnectReason,
-  fetchLatestBaileysVersion
-} = require('@whiskeysockets/baileys');
 
 // Silent logger without external pino dependency (prevents Node.js diagnostics_channel incompatibility in Electron)
 const silentLogger = {
@@ -73,6 +67,13 @@ async function initWhatsApp() {
   }
 
   try {
+    const {
+      default: makeWASocket,
+      useMultiFileAuthState,
+      DisconnectReason,
+      fetchLatestBaileysVersion
+    } = await import('@whiskeysockets/baileys');
+
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
     const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({
       version: [2, 3000, 1015901307],
