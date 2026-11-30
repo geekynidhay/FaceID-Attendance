@@ -3,6 +3,7 @@ let isModelLoaded = false;
 let registeredLabeledDescriptors = [];
 let faceMatcher = null;
 let currentCameraStream = null;
+let regCameraStream = null;
 let currentFacingMode = 'user'; // 'user' (front) or 'environment' (back)
 let capturedRegistrationDescriptor = null;
 let isContinuousScanning = false;
@@ -360,23 +361,74 @@ async function reloadRegisteredFaces() {
   }
 }
 
-// 3. Start Camera for Scanner
-async function startScannerCamera() {
-  if (currentCameraStream) {
-    currentCameraStream.getTracks().forEach(track => track.stop());
+// Helper: reliably acquire front/back camera stream across Android WebView, mobile browsers, and PC
+function stopMediaStream(stream, videoEl = null) {
+  if (stream) {
+    stream.getTracks().forEach(track => {
+      try { track.stop(); } catch (e) {}
+    });
+  }
+  if (videoEl) {
+    try { videoEl.srcObject = null; } catch (e) {}
+  }
+}
+
+async function getCameraStreamWithFacing(facingMode, width = 640, height = 480) {
+  // Give Android Camera HAL a brief moment to release hardware after stopping previous stream
+  await new Promise(r => setTimeout(r, 150));
+
+  let targetDeviceId = null;
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoDevices = devices.filter(d => d.kind === 'videoinput');
+      if (videoDevices.length > 1) {
+        const backRegex = /back|rear|environment|world|tr[aá]s/i;
+        const frontRegex = /front|user|selfie|face/i;
+        const matched = videoDevices.find(d =>
+          facingMode === 'environment' ? backRegex.test(d.label) : frontRegex.test(d.label)
+        );
+        if (matched) {
+          targetDeviceId = matched.deviceId;
+        } else {
+          targetDeviceId = facingMode === 'environment'
+            ? videoDevices[videoDevices.length - 1].deviceId
+            : videoDevices[0].deviceId;
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('enumerateDevices failed:', e);
   }
 
-  try {
-    const constraints = {
-      video: {
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-        facingMode: { ideal: currentFacingMode }
-      },
-      audio: false
-    };
+  const attempts = [];
+  if (targetDeviceId) {
+    attempts.push({ video: { deviceId: { exact: targetDeviceId }, width: { ideal: width }, height: { ideal: height } }, audio: false });
+  }
+  attempts.push({ video: { facingMode: { exact: facingMode }, width: { ideal: width }, height: { ideal: height } }, audio: false });
+  attempts.push({ video: { facingMode: { ideal: facingMode }, width: { ideal: width }, height: { ideal: height } }, audio: false });
+  attempts.push({ video: true, audio: false });
 
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+  let lastError = null;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error('Unable to access camera');
+}
+
+// 3. Start Camera for Scanner
+async function startScannerCamera() {
+  stopMediaStream(currentCameraStream, videoStream);
+  currentCameraStream = null;
+  stopMediaStream(regCameraStream, regVideo);
+  regCameraStream = null;
+
+  try {
+    const stream = await getCameraStreamWithFacing(currentFacingMode, 640, 480);
     currentCameraStream = stream;
     videoStream.srcObject = stream;
     videoStream.setAttribute('playsinline', '');
@@ -402,8 +454,16 @@ async function startScannerCamera() {
 
 async function toggleCameraMirror() {
   currentFacingMode = (currentFacingMode === 'user') ? 'environment' : 'user';
-  scannerStatusText.innerText = `Switched to ${currentFacingMode === 'user' ? 'Front' : 'Back'} Camera...`;
-  await startScannerCamera();
+  const label = currentFacingMode === 'user' ? 'Front' : 'Back';
+  if (scannerStatusText) {
+    scannerStatusText.innerText = `Switched to ${label} Camera...`;
+  }
+  const regTab = document.getElementById('tab-register');
+  if (regTab && !regTab.classList.contains('hidden')) {
+    await startRegisterCamera();
+  } else {
+    await startScannerCamera();
+  }
 }
 
 // 4. Manual Scan on ENTER Key or Button (Clean View: No Laser, No Boxes)
@@ -592,14 +652,19 @@ function playSuccessSound() {
 
 // 6. Camera for Student Registration (Local Mode)
 async function startRegisterCamera() {
+  stopMediaStream(currentCameraStream, videoStream);
+  currentCameraStream = null;
+  stopMediaStream(regCameraStream, regVideo);
+  regCameraStream = null;
+
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: 480, height: 480, facingMode: { ideal: currentFacingMode } },
-      audio: false
-    });
+    const stream = await getCameraStreamWithFacing(currentFacingMode, 480, 480);
+    regCameraStream = stream;
     regVideo.srcObject = stream;
+    regVideo.setAttribute('playsinline', '');
+    regVideo.muted = true;
     regVideo.style.transform = (currentFacingMode === 'user') ? 'scaleX(-1)' : 'scaleX(1)';
-    regVideo.play();
+    await regVideo.play().catch(e => console.log('regVideo play ignored', e));
   } catch (err) {
     console.error("Registration camera error:", err);
   }
@@ -783,15 +848,10 @@ let snapFacingMode = 'environment'; // default to back camera when taking photo 
 async function toggleSnapCameraFacing() {
   snapFacingMode = (snapFacingMode === 'user') ? 'environment' : 'user';
   try {
-    if (snapCameraStream) {
-      snapCameraStream.getTracks().forEach(t => t.stop());
-      snapCameraStream = null;
-    }
     const snapVid = document.getElementById('snap-phone-video');
-    snapCameraStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: snapFacingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
-      audio: false
-    });
+    stopMediaStream(snapCameraStream, snapVid);
+    snapCameraStream = null;
+    snapCameraStream = await getCameraStreamWithFacing(snapFacingMode, 640, 480);
     snapVid.srcObject = snapCameraStream;
     snapVid.setAttribute('playsinline', '');
     snapVid.muted = true;
@@ -817,20 +877,15 @@ async function showRemoteSnapModal(task) {
 
   try {
     const snapVid = document.getElementById('snap-phone-video');
-    if (snapCameraStream) {
-      snapCameraStream.getTracks().forEach(t => t.stop());
-      snapCameraStream = null;
-    }
-    // Stop main camera temporarily so snap camera gets clean hardware access
-    if (currentCameraStream) {
-      currentCameraStream.getTracks().forEach(t => t.stop());
-      currentCameraStream = null;
-    }
+    stopMediaStream(snapCameraStream, snapVid);
+    snapCameraStream = null;
+    // Stop main & register cameras temporarily so snap camera gets clean hardware access
+    stopMediaStream(currentCameraStream, videoStream);
+    currentCameraStream = null;
+    stopMediaStream(regCameraStream, regVideo);
+    regCameraStream = null;
 
-    snapCameraStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: snapFacingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
-      audio: false
-    });
+    snapCameraStream = await getCameraStreamWithFacing(snapFacingMode, 640, 480);
     snapVid.srcObject = snapCameraStream;
     snapVid.setAttribute('playsinline', '');
     snapVid.muted = true;
@@ -914,7 +969,7 @@ function dismissRemoteSnap() {
   currentIncomingSnapTask = null;
 
   // Restore scanner camera if on scanner screen
-  const scannerTab = document.getElementById('tab-scanner');
+  const scannerTab = document.getElementById('tab-scan');
   if (scannerTab && !scannerTab.classList.contains('hidden')) {
     startScannerCamera();
   }
@@ -947,6 +1002,32 @@ async function captureFaceForRegistration() {
 }
 
 // Handle Student Registration Form Submission
+function resetRegistrationForm() {
+  const form = document.getElementById('register-form');
+  if (form) form.reset();
+
+  capturedRegistrationDescriptor = null;
+  const indicator = document.getElementById('face-captured-indicator');
+  if (indicator) {
+    indicator.innerHTML = `<span class="text-amber-400"><i class="fa-solid fa-circle-exclamation mr-1"></i> Not captured</span>`;
+  }
+
+  const secondaryContainer = document.getElementById('secondary-phone-container');
+  const toggleBtn = document.getElementById('btn-toggle-secondary-phone');
+  if (secondaryContainer) secondaryContainer.classList.add('hidden');
+  if (toggleBtn) toggleBtn.classList.remove('hidden');
+
+  const banner = document.getElementById('remote-status-banner');
+  if (banner) banner.classList.add('hidden');
+
+  if (activeRemoteCapturePolling) {
+    clearInterval(activeRemoteCapturePolling);
+    activeRemoteCapturePolling = null;
+  }
+
+  generateAutoRollNumber();
+}
+
 async function handleRegistration(e) {
   e.preventDefault();
 

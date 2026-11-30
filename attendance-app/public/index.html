@@ -346,9 +346,14 @@
             </div>
           </div>
 
-          <div class="pt-3 border-t border-slate-800">
+          <div class="pt-3 border-t border-slate-800 flex flex-col sm:flex-row gap-3">
+            <button type="button" id="btn-reset-reg" onclick="resetRegistrationForm()"
+              class="w-full sm:w-auto px-6 py-3.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold rounded-2xl text-xs md:text-sm transition flex items-center justify-center space-x-2">
+              <i class="fa-solid fa-rotate-left"></i>
+              <span>Reset Info</span>
+            </button>
             <button type="submit" id="btn-submit-reg"
-              class="w-full py-3.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 text-white font-extrabold rounded-2xl text-xs md:text-sm shadow-xl shadow-emerald-500/25 transition">
+              class="flex-1 py-3.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 text-white font-extrabold rounded-2xl text-xs md:text-sm shadow-xl shadow-emerald-500/25 transition">
               SAVE & REGISTER STUDENT
             </button>
           </div>
