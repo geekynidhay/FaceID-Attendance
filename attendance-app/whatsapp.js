@@ -1,13 +1,24 @@
 const path = require('path');
 const fs = require('fs');
 const QRCode = require('qrcode');
-const pino = require('pino');
 const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion
 } = require('@whiskeysockets/baileys');
+
+// Silent logger without external pino dependency (prevents Node.js diagnostics_channel incompatibility in Electron)
+const silentLogger = {
+  level: 'silent',
+  trace: () => {},
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+  fatal: () => {},
+  child: () => silentLogger
+};
 
 require('dotenv').config();
 
@@ -73,7 +84,7 @@ async function initWhatsApp() {
     sock = makeWASocket({
       version,
       auth: state,
-      logger: pino({ level: 'silent' }),
+      logger: silentLogger,
       printQRInTerminal: false,
       browser: ['DOT-CMC Attendance', 'Desktop', '1.0.0'],
       syncFullHistory: false

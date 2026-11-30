@@ -35,12 +35,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network first, falling back to cache
+  // Network first, falling back to cache if cached, else return network error response
   event.respondWith(
     fetch(event.request)
-      .then((response) => {
-        return response;
+      .then((response) => response)
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        return new Response('Network error or resource not cached', {
+          status: 408,
+          headers: { 'Content-Type': 'text/plain' }
+        });
       })
-      .catch(() => caches.match(event.request))
   );
 });
