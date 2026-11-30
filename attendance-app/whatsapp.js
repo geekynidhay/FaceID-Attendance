@@ -1,16 +1,46 @@
-const axios = require('axios');
+const path = require('path');
+const fs = require('fs');
+const QRCode = require('qrcode');
+const pino = require('pino');
+const {
+  default: makeWASocket,
+  useMultiFileAuthState,
+  DisconnectReason,
+  fetchLatestBaileysVersion
+} = require('@whiskeysockets/baileys');
+
 require('dotenv').config();
 
-const OPENWA_BASE_URL = process.env.OPENWA_BASE_URL || 'http://localhost:2785';
-const OPENWA_SESSION = process.env.OPENWA_SESSION || '0ef720ea-60c6-45e2-b806-f5677a9d91d4';
-const OPENWA_API_KEY = process.env.OPENWA_API_KEY || '';
 const INSTITUTE_NAME = process.env.INSTITUTE_NAME || 'DOT-CMC Computer Center';
 const SIMULATE = process.env.SIMULATE_WHATSAPP === 'true';
 
-// Normalize phone number to international Indian WhatsApp JID (e.g., 919893177887@c.us)
+// Determine persistent auth credentials directory
+let authDir;
+try {
+  const { app } = require('electron');
+  if (app && app.getPath) {
+    authDir = path.join(app.getPath('userData'), 'whatsapp-auth');
+  } else {
+    authDir = path.resolve(__dirname, 'whatsapp-auth');
+  }
+} catch (e) {
+  authDir = path.resolve(__dirname, 'whatsapp-auth');
+}
+
+if (!fs.existsSync(authDir)) {
+  fs.mkdirSync(authDir, { recursive: true });
+}
+
+let sock = null;
+let currentQRDataUrl = null;
+let currentStatus = 'INITIALIZING'; // INITIALIZING, qr_ready, authenticated, ready, disconnected
+let pushName = null;
+let connectedPhone = null;
+let reconnectAttempts = 0;
+
+// Format phone number to WhatsApp JID (e.g., 919893177887@s.whatsapp.net)
 function formatWhatsAppJid(phone) {
-  let cleaned = (phone || '').toString().replace(/\D/g, ''); // strip spaces, +, -, etc.
-  
+  let cleaned = (phone || '').toString().replace(/\D/g, '');
   if (cleaned.length === 10) {
     cleaned = '91' + cleaned;
   } else if (cleaned.length === 12 && cleaned.startsWith('91')) {
@@ -18,7 +48,90 @@ function formatWhatsAppJid(phone) {
   } else if (cleaned.length === 11 && cleaned.startsWith('0')) {
     cleaned = '91' + cleaned.substring(1);
   }
-  return `${cleaned}@c.us`;
+  return `${cleaned}@s.whatsapp.net`;
+}
+
+/**
+ * Initialize or connect embedded Baileys WhatsApp client
+ */
+async function initWhatsApp() {
+  if (SIMULATE) {
+    console.log('[WhatsApp] Running in simulated mode.');
+    currentStatus = 'ready';
+    return;
+  }
+
+  try {
+    const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({
+      version: [2, 3000, 1015901307],
+      isLatest: true
+    }));
+
+    console.log(`[WhatsApp] Initializing Baileys version ${version.join('.')} (Latest: ${isLatest})`);
+
+    sock = makeWASocket({
+      version,
+      auth: state,
+      logger: pino({ level: 'silent' }),
+      printQRInTerminal: false,
+      browser: ['DOT-CMC Attendance', 'Desktop', '1.0.0'],
+      syncFullHistory: false
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', async (update) => {
+      const { connection, lastDisconnect, qr } = update;
+
+      if (qr) {
+        currentStatus = 'qr_ready';
+        try {
+          currentQRDataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 8 });
+          console.log('[WhatsApp] New QR code generated.');
+        } catch (qrErr) {
+          console.error('[WhatsApp] QR generation error:', qrErr);
+        }
+      }
+
+      if (connection === 'close') {
+        const statusCode = (lastDisconnect?.error)?.output?.statusCode;
+        const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+        console.log(`[WhatsApp] Connection closed. Reason code: ${statusCode}. Reconnecting: ${shouldReconnect}`);
+        
+        currentStatus = 'disconnected';
+        currentQRDataUrl = null;
+
+        if (statusCode === DisconnectReason.loggedOut) {
+          console.log('[WhatsApp] Logged out. Clearing credentials to allow re-linking.');
+          try {
+            fs.rmSync(authDir, { recursive: true, force: true });
+            fs.mkdirSync(authDir, { recursive: true });
+          } catch (rmErr) {
+            console.error('[WhatsApp] Failed to clear auth dir:', rmErr);
+          }
+          setTimeout(() => initWhatsApp(), 2000);
+        } else if (shouldReconnect) {
+          reconnectAttempts++;
+          const delay = Math.min(reconnectAttempts * 2000, 10000);
+          console.log(`[WhatsApp] Reconnecting in ${delay}ms...`);
+          setTimeout(() => initWhatsApp(), delay);
+        }
+      } else if (connection === 'open') {
+        reconnectAttempts = 0;
+        currentStatus = 'ready';
+        currentQRDataUrl = null;
+        pushName = sock.user?.name || 'DOT-CMC WhatsApp';
+        connectedPhone = sock.user?.id ? sock.user.id.split(':')[0] : null;
+        console.log(`[WhatsApp] Connected successfully as ${pushName} (${connectedPhone})`);
+      }
+    });
+
+  } catch (err) {
+    console.error('[WhatsApp] Failed to initialize Baileys:', err);
+    currentStatus = 'error';
+    setTimeout(() => initWhatsApp(), 5000);
+  }
 }
 
 /**
@@ -30,27 +143,18 @@ async function sendSingleMessage(jid, message) {
     return { success: true, simulated: true, jid, message };
   }
 
+  if (!sock || currentStatus !== 'ready') {
+    console.warn(`[WHATSAPP SKIPPED] Cannot send to ${jid}: WhatsApp client is not connected (Status: ${currentStatus})`);
+    return { success: false, error: `WhatsApp not connected (Status: ${currentStatus})` };
+  }
+
   try {
-    const url = `${OPENWA_BASE_URL}/api/sessions/${OPENWA_SESSION}/messages/send-text`;
-    const headers = { 
-      'Content-Type': 'application/json',
-      'X-Api-Key': OPENWA_API_KEY
-    };
-
-    const res = await axios.post(url, {
-      chatId: jid,
-      text: message
-    }, {
-      headers,
-      timeout: 10000
-    });
-
-    console.log(`[WHATSAPP SENT] Delivered to ${jid}:`, res.data);
-    return { success: true, response: res.data };
+    const result = await sock.sendMessage(jid, { text: message });
+    console.log(`[WHATSAPP SENT] Delivered to ${jid}`);
+    return { success: true, response: result };
   } catch (error) {
-    const errMsg = error.response ? JSON.stringify(error.response.data) : error.message;
-    console.error(`[WHATSAPP ERROR] Failed to send to ${jid}:`, errMsg);
-    return { success: false, error: errMsg };
+    console.error(`[WHATSAPP ERROR] Failed to send to ${jid}:`, error.message);
+    return { success: false, error: error.message };
   }
 }
 
@@ -67,7 +171,6 @@ async function sendAttendanceAlert(studentName, rollNo, parentPhone, timeString,
       `प्रिय अभिभावक,\n` +
       `*${studentName}* संस्थान में *${timeString}* पर उपस्थित हो गए हैं।`;
   } else {
-    // EXIT / LEAVE
     message = `🔔 *${INSTITUTE_NAME}*\n\n` +
       `Dear Parent,\n` +
       `*${studentName}* has left the institute at *${timeString}*.\n\n` +
@@ -92,23 +195,6 @@ async function sendAttendanceAlert(studentName, rollNo, parentPhone, timeString,
     success: anySuccess,
     results
   };
-}
-
-/**
- * Check OpenWA session status
- */
-async function checkSessionStatus() {
-  try {
-    const url = `${OPENWA_BASE_URL}/api/sessions/${OPENWA_SESSION}`;
-    const headers = {};
-    if (OPENWA_API_KEY) {
-      headers['X-Api-Key'] = OPENWA_API_KEY;
-    }
-    const res = await axios.get(url, { headers, timeout: 3000 });
-    return res.data;
-  } catch (error) {
-    return { status: 'DISCONNECTED', error: error.message };
-  }
 }
 
 /**
@@ -151,9 +237,33 @@ async function sendWelcomeRegistrationAlert(studentName, parentPhone, secondaryP
   };
 }
 
+/**
+ * Get current session status & metadata
+ */
+function getSessionStatus() {
+  return {
+    status: currentStatus,
+    pushName: pushName || 'DOT-CMC WhatsApp',
+    phone: connectedPhone,
+    hasQR: !!currentQRDataUrl
+  };
+}
+
+/**
+ * Get current QR data URL
+ */
+function getCurrentQR() {
+  return currentQRDataUrl;
+}
+
+// Automatically start Baileys WhatsApp client when module is loaded
+initWhatsApp();
+
 module.exports = {
   sendAttendanceAlert,
   sendWelcomeRegistrationAlert,
-  checkSessionStatus,
-  formatWhatsAppJid
+  getSessionStatus,
+  getCurrentQR,
+  formatWhatsAppJid,
+  initWhatsApp
 };

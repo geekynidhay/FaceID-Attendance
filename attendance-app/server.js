@@ -3,7 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const db = require('./database');
-const { sendAttendanceAlert, sendWelcomeRegistrationAlert, checkSessionStatus } = require('./whatsapp');
+const { sendAttendanceAlert, sendWelcomeRegistrationAlert, getSessionStatus, getCurrentQR } = require('./whatsapp');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -329,16 +329,19 @@ app.post('/api/attendance/mark', (req, res) => {
 
     db.get(cooldownQuery, [student_id, type], async (cdErr, lastLog) => {
       if (lastLog) {
-        const lastTime = new Date(lastLog.timestamp).getTime();
-        const now = new Date().getTime();
-        const diffMinutes = (now - lastTime) / (1000 * 60);
+        // SQLite CURRENT_TIMESTAMP is UTC: append Z to parse properly
+        const lastTimeIso = lastLog.timestamp.includes('Z') ? lastLog.timestamp : lastLog.timestamp.replace(' ', 'T') + 'Z';
+        const lastTime = new Date(lastTimeIso).getTime();
+        const now = Date.now();
+        const diffSeconds = (now - lastTime) / 1000;
 
-        if (diffMinutes < 5) {
+        // Prevent spam within 60 seconds (1 minute) for same action type
+        if (diffSeconds < 60) {
           return res.json({
             success: true,
             cooldown: true,
             type,
-            message: `${student.name} already marked ${type} ${Math.round(diffMinutes)} mins ago.`,
+            message: `${student.name} already marked ${type} ${Math.round(diffSeconds)}s ago.`,
             student: {
               id: student.id,
               name: student.name,
@@ -406,12 +409,11 @@ app.get('/api/attendance/logs', (req, res) => {
 });
 
 // Check WhatsApp Service Status
-app.get('/api/whatsapp/status', async (req, res) => {
-  const status = await checkSessionStatus();
+app.get('/api/whatsapp/status', (req, res) => {
+  const status = getSessionStatus();
   res.json({
     config: {
-      openwa_url: process.env.OPENWA_BASE_URL,
-      session: process.env.OPENWA_SESSION,
+      embedded: true,
       simulate: process.env.SIMULATE_WHATSAPP === 'true'
     },
     service: status
@@ -419,18 +421,21 @@ app.get('/api/whatsapp/status', async (req, res) => {
 });
 
 // Get QR Code for WhatsApp linking
-app.get('/api/whatsapp/qr', async (req, res) => {
-  try {
-    const axios = require('axios');
-    const sessionId = process.env.OPENWA_SESSION;
-    const apiKey = process.env.OPENWA_API_KEY;
-    const qrRes = await axios.get(`${process.env.OPENWA_BASE_URL}/api/sessions/${sessionId}/qr`, {
-      headers: { 'X-Api-Key': apiKey },
-      timeout: 5000
+app.get('/api/whatsapp/qr', (req, res) => {
+  const qrData = getCurrentQR();
+  const status = getSessionStatus();
+  if (qrData) {
+    res.json({
+      success: true,
+      qrCode: qrData,
+      status: status.status
     });
-    res.json(qrRes.data);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+  } else {
+    res.json({
+      success: status.status === 'ready',
+      qrCode: null,
+      status: status.status
+    });
   }
 });
 
@@ -440,26 +445,39 @@ const HTTP_PORT = PORT;
 const HTTPS_PORT = 4443;
 
 // Serve both HTTP (for local backwards compat) and HTTPS (for Android Chrome secure getUserMedia context)
-let httpsServer = null;
 try {
-  const sslKey = fs.readFileSync(path.join(__dirname, 'server.key'));
-  const sslCert = fs.readFileSync(path.join(__dirname, 'server.cert'));
-  httpsServer = https.createServer({ key: sslKey, cert: sslCert }, app);
-  httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
-    console.log(`🔒 Secure HTTPS running on: https://localhost:${HTTPS_PORT}`);
-  });
+  const sslKeyPath = path.join(__dirname, 'server.key');
+  const sslCertPath = path.join(__dirname, 'server.cert');
+  if (fs.existsSync(sslKeyPath) && fs.existsSync(sslCertPath)) {
+    const sslKey = fs.readFileSync(sslKeyPath);
+    const sslCert = fs.readFileSync(sslCertPath);
+    const httpsServer = https.createServer({ key: sslKey, cert: sslCert }, app);
+    httpsServer.on('error', (err) => {
+      console.warn('⚠️ HTTPS server port 4443 notice:', err.message);
+    });
+    httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
+      console.log(`🔒 Secure HTTPS running on: https://localhost:${HTTPS_PORT}`);
+    });
+  }
 } catch (e) {
   console.warn("HTTPS setup skipped:", e.message);
 }
 
-app.listen(PORT, '0.0.0.0', () => {
-
+const httpServer = app.listen(PORT, '0.0.0.0', () => {
   console.log(`=================================================`);
   console.log(`🚀 Attendance System running on: http://localhost:${PORT}`);
   console.log(`📱 Access on Mobile via Local Wi-Fi: http://<YOUR_PC_IP>:${PORT}`);
   console.log(`=================================================`);
 
   startUdpDiscoveryBeacon();
+});
+
+httpServer.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.warn(`⚠️ HTTP port ${PORT} is already in use by another instance.`);
+  } else {
+    console.error(`HTTP Server error:`, err);
+  }
 });
 
 // ================= ZERO-CONFIG UDP LOCAL DISCOVERY ================= //

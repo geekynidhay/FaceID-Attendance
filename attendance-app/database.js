@@ -1,7 +1,18 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 
-const dbPath = path.resolve(__dirname, 'attendance.db');
+let dbPath;
+try {
+  // If running inside Electron, store database in userData folder (e.g. AppData/Roaming/DOT-CMC Attendance)
+  const { app } = require('electron');
+  if (app && app.getPath) {
+    dbPath = path.join(app.getPath('userData'), 'attendance.db');
+  } else {
+    dbPath = path.resolve(__dirname, 'attendance.db');
+  }
+} catch (e) {
+  dbPath = path.resolve(__dirname, 'attendance.db');
+}
 const db = new sqlite3.Database(dbPath, (err) => {
   if (err) {
     console.error('Error opening SQLite database:', err.message);

@@ -61,6 +61,7 @@ function initDeviceIdentity() {
   // Start phone heartbeat
   sendDeviceHeartbeat();
   setInterval(sendDeviceHeartbeat, 15000);
+  setInterval(reloadRegisteredFaces, 25000);
 
   // If mobile or device name indicates staff phone, listen for incoming photo snap requests
   if (isMobile || (deviceName && deviceName !== 'Admin PC')) {
@@ -554,10 +555,14 @@ async function executeAttendanceMark(studentId, actionType) {
 
     const data = await res.json();
     if (data.success) {
-      scannerStatusText.innerText = data.type === 'EXIT' 
-        ? `Departure recorded for ${data.student.name}!` 
-        : `Arrival recorded for ${data.student.name}!`;
-      playSuccessSound();
+      if (data.cooldown) {
+        scannerStatusText.innerText = `⏳ ${data.student.name}: Attendance already recorded just now.`;
+      } else {
+        scannerStatusText.innerText = data.type === 'EXIT' 
+          ? `✓ Departure recorded for ${data.student.name}! (WhatsApp Sent)` 
+          : `✓ Arrival recorded for ${data.student.name}! (WhatsApp Sent)`;
+        playSuccessSound();
+      }
     }
   } catch (err) {
     console.error("Error submitting attendance:", err);

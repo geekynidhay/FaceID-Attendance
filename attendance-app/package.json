@@ -14,6 +14,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
     "axios": "^1.21.1",
     "body-parser": "^2.4.0",
     "cors": "^2.8.6",
@@ -21,6 +22,8 @@
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "multer": "^2.5.0",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
     "sqlite3": "^6.0.1"
   },
   "devDependencies": {
@@ -49,7 +52,7 @@
       "**/*",
       "!attendance.db-journal"
     ],
-    "npmRebuild": false,
+    "npmRebuild": true,
     "asarUnpack": [
       "**/node_modules/sqlite3/**/*"
     ]
