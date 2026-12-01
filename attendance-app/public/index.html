@@ -665,10 +665,20 @@
       </div>
       <p class="text-xs text-slate-400 leading-snug">Open WhatsApp on institute phone ➔ Linked Devices ➔ Scan this QR
         code:</p>
-      <div class="bg-white p-3 rounded-2xl inline-block mx-auto shadow-inner">
-        <img id="qr-image" src="" alt="WhatsApp QR" class="w-48 h-48 mx-auto object-contain">
+      <div class="bg-white p-3 rounded-2xl inline-flex items-center justify-center mx-auto shadow-inner w-54 h-54 min-w-[216px] min-h-[216px]">
+        <img id="qr-image" src="" alt="WhatsApp QR" class="hidden w-48 h-48 mx-auto object-contain">
+        <div id="qr-placeholder" class="flex flex-col items-center justify-center text-slate-600 p-4 space-y-2">
+          <i class="fa-solid fa-spinner fa-spin text-2xl text-emerald-600"></i>
+          <span id="qr-status-text" class="text-xs font-semibold text-slate-600">Generating QR code...</span>
+        </div>
       </div>
-      <p class="text-[10px] text-slate-500 font-medium">Auto-updates in real-time</p>
+      <div class="flex items-center justify-between pt-1">
+        <p class="text-[10px] text-slate-500 font-medium">Auto-updates in real-time</p>
+        <button type="button" onclick="refreshWhatsAppQR()" class="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 flex items-center space-x-1">
+          <i class="fa-solid fa-arrows-rotate"></i>
+          <span>Refresh QR</span>
+        </button>
+      </div>
     </div>
   </div>
 

@@ -3,7 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const db = require('./database');
-const { sendAttendanceAlert, sendWelcomeRegistrationAlert, getSessionStatus, getCurrentQR } = require('./whatsapp');
+const { sendAttendanceAlert, sendWelcomeRegistrationAlert, getSessionStatus, getCurrentQR, resetWhatsAppSession } = require('./whatsapp');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -428,15 +428,23 @@ app.get('/api/whatsapp/qr', (req, res) => {
     res.json({
       success: true,
       qrCode: qrData,
-      status: status.status
+      status: status.status,
+      lastError: status.lastError || null
     });
   } else {
     res.json({
       success: status.status === 'ready',
       qrCode: null,
-      status: status.status
+      status: status.status,
+      lastError: status.lastError || null
     });
   }
+});
+
+// Reset & regenerate WhatsApp QR
+app.post('/api/whatsapp/reset', async (req, res) => {
+  await resetWhatsAppSession();
+  res.json({ success: true });
 });
 
 const fs = require('fs');

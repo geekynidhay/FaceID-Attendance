@@ -35,6 +35,7 @@
     "directories": {
       "output": "dist-electron"
     },
+    "asar": false,
     "win": {
       "target": "nsis",
       "icon": "public/icon.png",

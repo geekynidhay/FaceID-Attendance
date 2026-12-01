@@ -38,7 +38,8 @@ if (!fs.existsSync(authDir)) {
 
 let sock = null;
 let currentQRDataUrl = null;
-let currentStatus = 'INITIALIZING'; // INITIALIZING, qr_ready, authenticated, ready, disconnected
+let currentStatus = 'INITIALIZING'; // INITIALIZING, qr_ready, authenticated, ready, disconnected, error
+let lastError = null;
 let pushName = null;
 let connectedPhone = null;
 let reconnectAttempts = 0;
@@ -75,11 +76,13 @@ async function initWhatsApp() {
     } = await import('@whiskeysockets/baileys');
 
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
-    const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({
-      version: [2, 3000, 1015901307],
-      isLatest: true
-    }));
+    const versionPromise = fetchLatestBaileysVersion().catch(() => null);
+    const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(null), 4000));
+    const versionInfo = await Promise.race([versionPromise, timeoutPromise]);
+    const version = versionInfo?.version || [2, 3000, 1043857760];
+    const isLatest = versionInfo?.isLatest ?? true;
 
+    lastError = null;
     console.log(`[WhatsApp] Initializing Baileys version ${version.join('.')} (Latest: ${isLatest})`);
 
     sock = makeWASocket({
@@ -108,11 +111,13 @@ async function initWhatsApp() {
 
       if (connection === 'close') {
         const statusCode = (lastDisconnect?.error)?.output?.statusCode;
+        const errMsg = lastDisconnect?.error?.message || `Code ${statusCode || 'unknown'}`;
         const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
         console.log(`[WhatsApp] Connection closed. Reason code: ${statusCode}. Reconnecting: ${shouldReconnect}`);
         
         currentStatus = 'disconnected';
         currentQRDataUrl = null;
+        lastError = `Disconnected (${errMsg})`;
 
         if (statusCode === DisconnectReason.loggedOut) {
           console.log('[WhatsApp] Logged out. Clearing credentials to allow re-linking.');
@@ -133,6 +138,7 @@ async function initWhatsApp() {
         reconnectAttempts = 0;
         currentStatus = 'ready';
         currentQRDataUrl = null;
+        lastError = null;
         pushName = sock.user?.name || 'DOT-CMC WhatsApp';
         connectedPhone = sock.user?.id ? sock.user.id.split(':')[0] : null;
         console.log(`[WhatsApp] Connected successfully as ${pushName} (${connectedPhone})`);
@@ -142,6 +148,7 @@ async function initWhatsApp() {
   } catch (err) {
     console.error('[WhatsApp] Failed to initialize Baileys:', err);
     currentStatus = 'error';
+    lastError = err.message || String(err);
     setTimeout(() => initWhatsApp(), 5000);
   }
 }
@@ -257,7 +264,8 @@ function getSessionStatus() {
     status: currentStatus,
     pushName: pushName || 'DOT-CMC WhatsApp',
     phone: connectedPhone,
-    hasQR: !!currentQRDataUrl
+    hasQR: !!currentQRDataUrl,
+    lastError
   };
 }
 
@@ -268,6 +276,27 @@ function getCurrentQR() {
   return currentQRDataUrl;
 }
 
+/**
+ * Reset WhatsApp auth and re-initialize for fresh QR
+ */
+async function resetWhatsAppSession() {
+  try {
+    if (sock) {
+      try { sock.end(undefined); } catch (e) {}
+      sock = null;
+    }
+    currentQRDataUrl = null;
+    currentStatus = 'INITIALIZING';
+    lastError = null;
+    reconnectAttempts = 0;
+    fs.rmSync(authDir, { recursive: true, force: true });
+    fs.mkdirSync(authDir, { recursive: true });
+  } catch (err) {
+    console.error('[WhatsApp] Reset error:', err);
+  }
+  initWhatsApp();
+}
+
 // Automatically start Baileys WhatsApp client when module is loaded
 initWhatsApp();
 
@@ -276,6 +305,7 @@ module.exports = {
   sendWelcomeRegistrationAlert,
   getSessionStatus,
   getCurrentQR,
+  resetWhatsAppSession,
   formatWhatsAppJid,
   initWhatsApp
 };

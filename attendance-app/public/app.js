@@ -1516,14 +1516,53 @@ function closeQRCodeModal() {
 }
 
 async function fetchAndDisplayQR() {
+  const imgEl = document.getElementById('qr-image');
+  const placeholderEl = document.getElementById('qr-placeholder');
+  const statusTextEl = document.getElementById('qr-status-text');
+
   try {
     const res = await fetch(`${getApiBaseUrl()}/api/whatsapp/qr`);
     const data = await res.json();
     if (data && data.qrCode) {
-      document.getElementById('qr-image').src = data.qrCode;
+      if (imgEl) {
+        imgEl.src = data.qrCode;
+        imgEl.classList.remove('hidden');
+      }
+      if (placeholderEl) placeholderEl.classList.add('hidden');
+    } else {
+      if (imgEl) imgEl.classList.add('hidden');
+      if (placeholderEl) placeholderEl.classList.remove('hidden');
+      if (statusTextEl) {
+        if (data.status === 'ready') {
+          statusTextEl.innerText = 'WhatsApp Connected!';
+        } else if (data.lastError) {
+          statusTextEl.innerText = `Retrying... (${data.lastError})`;
+        } else {
+          statusTextEl.innerText = `Connecting to WhatsApp (${data.status || 'initializing'})...`;
+        }
+      }
     }
     checkWhatsAppStatus();
   } catch (err) {
     console.error("Failed to fetch QR code:", err);
+    if (imgEl) imgEl.classList.add('hidden');
+    if (placeholderEl) placeholderEl.classList.remove('hidden');
+    if (statusTextEl) statusTextEl.innerText = 'Waiting for local server...';
+  }
+}
+
+async function refreshWhatsAppQR() {
+  const statusTextEl = document.getElementById('qr-status-text');
+  const imgEl = document.getElementById('qr-image');
+  const placeholderEl = document.getElementById('qr-placeholder');
+  if (imgEl) imgEl.classList.add('hidden');
+  if (placeholderEl) placeholderEl.classList.remove('hidden');
+  if (statusTextEl) statusTextEl.innerText = 'Resetting & generating fresh QR...';
+
+  try {
+    await fetch(`${getApiBaseUrl()}/api/whatsapp/reset`, { method: 'POST' });
+    setTimeout(fetchAndDisplayQR, 1500);
+  } catch (e) {
+    console.error("Failed to reset QR:", e);
   }
 }
