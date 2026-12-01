@@ -72,14 +72,23 @@ async function initWhatsApp() {
       default: makeWASocket,
       useMultiFileAuthState,
       DisconnectReason,
+      fetchLatestWaWebVersion,
       fetchLatestBaileysVersion
     } = await import('@whiskeysockets/baileys');
 
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
-    const versionPromise = fetchLatestBaileysVersion().catch(() => null);
     const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(null), 4000));
-    const versionInfo = await Promise.race([versionPromise, timeoutPromise]);
-    const version = versionInfo?.version || [2, 3000, 1043857760];
+    let versionInfo = await Promise.race([
+      fetchLatestWaWebVersion().catch(() => null),
+      timeoutPromise
+    ]);
+    if (!versionInfo || !versionInfo.version) {
+      versionInfo = await Promise.race([
+        fetchLatestBaileysVersion().catch(() => null),
+        timeoutPromise
+      ]);
+    }
+    const version = versionInfo?.version || [2, 3000, 1056643362];
     const isLatest = versionInfo?.isLatest ?? true;
 
     lastError = null;
