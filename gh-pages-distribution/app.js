@@ -447,8 +447,22 @@ async function startScannerCamera() {
       await videoStream.play();
     } catch (e) {}
   } catch (err) {
-    console.error("Camera access error:", err);
-    scannerStatusText.innerText = `Camera error: ${err.name} - ${err.message}`;
+    console.warn("Camera access notice:", err);
+    if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+      scannerStatusText.innerText = "No camera on this PC — Connect a Staff Phone or use Admin Mode";
+    } else {
+      scannerStatusText.innerText = `Camera unavailable: ${err.message}`;
+    }
+    // Ensure Auto Attendance is turned OFF if camera cannot start
+    if (isContinuousScanning) {
+      isContinuousScanning = false;
+      if (detectionInterval) clearInterval(detectionInterval);
+      const statusEl = document.getElementById('auto-scan-status');
+      if (statusEl) {
+        statusEl.innerText = "OFF";
+        statusEl.className = "text-rose-400 font-bold";
+      }
+    }
   }
 }
 
@@ -467,13 +481,27 @@ async function toggleCameraMirror() {
 }
 
 // 4. Manual Scan on ENTER Key or Button (Clean View: No Laser, No Boxes)
-async function triggerManualScan() {
+async function triggerManualScan(isAuto = false) {
   if (!isModelLoaded) {
-    alert("AI Models are still loading. Please wait a second.");
+    if (!isAuto && scannerStatusText) {
+      scannerStatusText.innerText = "AI Models are still loading. Please wait a second...";
+    }
     return;
   }
-  if (!videoStream.srcObject || videoStream.paused || videoStream.ended) {
-    alert("Camera is not active.");
+  if (!videoStream || !videoStream.srcObject || videoStream.paused || videoStream.ended) {
+    if (isAuto) {
+      // Silently stop auto-scan if camera is missing so we never trap the user in an alert loop
+      isContinuousScanning = false;
+      if (detectionInterval) clearInterval(detectionInterval);
+      const statusEl = document.getElementById('auto-scan-status');
+      if (statusEl) {
+        statusEl.innerText = "OFF";
+        statusEl.className = "text-rose-400 font-bold";
+      }
+    }
+    if (scannerStatusText) {
+      scannerStatusText.innerText = "No camera on this PC — Connect a Staff Phone to scan!";
+    }
     return;
   }
   if (isProcessingAttendance) return;
@@ -528,8 +556,22 @@ async function triggerManualScan() {
 
 // Toggle continuous auto-scanning
 function toggleContinuousScan() {
-  isContinuousScanning = !isContinuousScanning;
   const statusEl = document.getElementById('auto-scan-status');
+  const hasActiveCamera = videoStream && videoStream.srcObject && !videoStream.paused && !videoStream.ended;
+
+  if (!isContinuousScanning && !hasActiveCamera) {
+    if (scannerStatusText) {
+      scannerStatusText.innerText = "No camera on this PC — Connect a Staff Phone to use Auto Attendance!";
+    }
+    isContinuousScanning = false;
+    if (statusEl) {
+      statusEl.innerText = "OFF";
+      statusEl.className = "text-rose-400 font-bold";
+    }
+    return;
+  }
+
+  isContinuousScanning = !isContinuousScanning;
 
   if (isContinuousScanning) {
     statusEl.innerText = "ON";
@@ -547,7 +589,7 @@ function startContinuousLoop() {
   if (detectionInterval) clearInterval(detectionInterval);
   detectionInterval = setInterval(() => {
     if (isContinuousScanning && !isProcessingAttendance) {
-      triggerManualScan();
+      triggerManualScan(true);
     }
   }, 1200);
 }
@@ -978,6 +1020,10 @@ function dismissRemoteSnap() {
 // Local Capture face descriptor for Registration
 async function captureFaceForRegistration() {
   const indicator = document.getElementById('face-captured-indicator');
+  if (!regVideo || !regVideo.srcObject || regVideo.paused || regVideo.ended) {
+    indicator.innerHTML = `<span class="text-amber-400"><i class="fa-solid fa-circle-exclamation mr-1"></i> No PC camera found — switch to "Staff Phone" above!</span>`;
+    return;
+  }
   indicator.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Extracting facial features...`;
 
   try {
