@@ -394,6 +394,72 @@ app.post('/api/attendance/mark', (req, res) => {
   });
 });
 
+// Daily Attendance Register for a specific local date (YYYY-MM-DD)
+app.get('/api/attendance/register', (req, res) => {
+  const now = new Date();
+  const defaultDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const targetDate = (req.query.date && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)) ? req.query.date : defaultDate;
+
+  const startLocal = new Date(`${targetDate}T00:00:00`);
+  const endLocal = new Date(`${targetDate}T23:59:59.999`);
+  const startUtc = startLocal.toISOString().replace('T', ' ').substring(0, 19);
+  const endUtc = endLocal.toISOString().replace('T', ' ').substring(0, 19);
+
+  db.all('SELECT id, name, father_name FROM students ORDER BY name ASC', [], (stuErr, students) => {
+    if (stuErr) return res.status(500).json({ error: stuErr.message });
+
+    const logQuery = `
+      SELECT student_id, type, timestamp
+      FROM attendance_logs
+      WHERE timestamp >= ? AND timestamp <= ?
+      ORDER BY id ASC
+    `;
+    db.all(logQuery, [startUtc, endUtc], (logErr, logs) => {
+      if (logErr) return res.status(500).json({ error: logErr.message });
+
+      const map = {};
+      for (const l of logs) {
+        if (!map[l.student_id]) map[l.student_id] = { entry_time: null, exit_time: null };
+        if (l.type === 'ENTRY' && !map[l.student_id].entry_time) {
+          map[l.student_id].entry_time = l.timestamp;
+        } else if (l.type === 'EXIT') {
+          map[l.student_id].exit_time = l.timestamp;
+        }
+      }
+
+      const records = students.map(s => {
+        const rec = map[s.id] || { entry_time: null, exit_time: null };
+        let status = 'Absent';
+        if (rec.exit_time) status = 'Left';
+        else if (rec.entry_time) status = 'Present';
+
+        return {
+          id: s.id,
+          name: s.name,
+          father_name: s.father_name || '—',
+          status,
+          entry_time: rec.entry_time,
+          exit_time: rec.exit_time
+        };
+      });
+
+      res.json({ date: targetDate, records });
+    });
+  });
+});
+
+// Export data for multi-sheet Daily Attendance Report
+app.get('/api/attendance/export-daily', (req, res) => {
+  db.all('SELECT id, name, father_name FROM students ORDER BY name ASC', [], (stuErr, students) => {
+    if (stuErr) return res.status(500).json({ error: stuErr.message });
+
+    db.all('SELECT student_id, type, timestamp FROM attendance_logs ORDER BY id ASC', [], (logErr, logs) => {
+      if (logErr) return res.status(500).json({ error: logErr.message });
+      res.json({ students, logs });
+    });
+  });
+});
+
 // Recent attendance logs
 app.get('/api/attendance/logs', (req, res) => {
   const query = `

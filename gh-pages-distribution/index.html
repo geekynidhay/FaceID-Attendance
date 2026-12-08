@@ -399,7 +399,7 @@
             </button>
             <button onclick="switchAdminSubTab('logs')" id="admin-sub-logs"
               class="px-3.5 py-1.5 rounded-lg text-slate-400 hover:text-white transition">
-              <i class="fa-solid fa-list-check mr-1.5"></i> Logs
+              <i class="fa-solid fa-table-list mr-1.5"></i> Attendance Register
             </button>
           </div>
 
@@ -441,10 +441,40 @@
           </div>
         </div>
 
-        <!-- Attendance Logs Table -->
+        <!-- Attendance Register (Excel-Style Sheet) -->
         <div id="admin-view-logs" class="hidden space-y-3">
-          <div class="max-h-[500px] overflow-y-auto space-y-2 pr-1" id="logs-list-container">
-            <div class="text-center py-8 text-xs text-slate-500">Loading attendance logs...</div>
+          <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-950/70 p-3 rounded-2xl border border-slate-800">
+            <div class="flex items-center space-x-2">
+              <label for="register-date-picker" class="text-xs font-bold text-slate-300">
+                <i class="fa-regular fa-calendar mr-1.5 text-emerald-400"></i>Date:
+              </label>
+              <input type="date" id="register-date-picker" onchange="loadAttendanceLogs()"
+                class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500">
+            </div>
+            <button type="button" onclick="exportDailyRegisterToExcel()"
+              class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center space-x-1.5 shadow">
+              <i class="fa-solid fa-file-excel"></i>
+              <span>Export Daily Report</span>
+            </button>
+          </div>
+
+          <div class="max-h-[500px] overflow-auto rounded-2xl border border-slate-800 bg-slate-950/60">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead class="sticky top-0 bg-slate-900 text-slate-300 uppercase tracking-wider text-[11px] border-b border-slate-800">
+                <tr>
+                  <th class="py-3 px-4 font-bold border-r border-slate-800/80">Student Name</th>
+                  <th class="py-3 px-4 font-bold border-r border-slate-800/80">Father's Name</th>
+                  <th class="py-3 px-4 font-bold border-r border-slate-800/80 text-center">Status</th>
+                  <th class="py-3 px-4 font-bold border-r border-slate-800/80 text-center">Entry Time</th>
+                  <th class="py-3 px-4 font-bold text-center">Exit Time</th>
+                </tr>
+              </thead>
+              <tbody id="logs-list-container" class="divide-y divide-slate-800/70">
+                <tr>
+                  <td colspan="5" class="text-center py-8 text-xs text-slate-500">Loading attendance register...</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>

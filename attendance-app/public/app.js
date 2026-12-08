@@ -1457,59 +1457,157 @@ function exportStudentsToExcel() {
   XLSX.writeFile(workbook, filename);
 }
 
-// 8. Load Attendance Logs
+function formatLocalTimeFromUtc(rawTs) {
+  if (!rawTs) return '—';
+  const isoTs = (rawTs.includes('Z') || rawTs.includes('+')) ? rawTs : rawTs.replace(' ', 'T') + 'Z';
+  const d = new Date(isoTs);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+}
+
+function getLocalDateKey(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatSheetDateName(dateKey) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }); // e.g. "8 December"
+}
+
+// 8. Load Daily Attendance Register
 async function loadAttendanceLogs() {
   const container = document.getElementById('logs-list-container');
+  const dateInput = document.getElementById('register-date-picker');
   if (!container) return;
-  container.innerHTML = `<div class="text-center py-6 text-xs text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Loading attendance logs...</div>`;
+
+  const todayKey = getLocalDateKey(new Date());
+  if (dateInput && !dateInput.value) {
+    dateInput.value = todayKey;
+  }
+  const selectedDate = dateInput ? dateInput.value : todayKey;
+
+  container.innerHTML = `<tr><td colspan="5" class="text-center py-6 text-xs text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Loading attendance register...</td></tr>`;
 
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/attendance/logs`);
-    const logs = await res.json();
+    const res = await fetch(`${getApiBaseUrl()}/api/attendance/register?date=${encodeURIComponent(selectedDate)}`);
+    const data = await res.json();
+    const records = data.records || [];
 
-    if (logs.length === 0) {
-      container.innerHTML = `<div class="text-center py-8 text-xs text-slate-500">No attendance recorded today yet.</div>`;
+    if (records.length === 0) {
+      container.innerHTML = `<tr><td colspan="5" class="text-center py-8 text-xs text-slate-500">No students registered yet.</td></tr>`;
       return;
     }
 
-    container.innerHTML = logs.map(row => {
-      const isSuccess = row.whatsapp_status === 'SENT' || row.whatsapp_status === 'SIMULATED';
-      const isExit = row.type === 'EXIT';
-      const badgeStyle = isSuccess 
-        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
-        : 'bg-rose-500/10 text-rose-400 border border-rose-500/20';
+    container.innerHTML = records.map(row => {
+      let statusBadge = '';
+      if (row.status === 'Present') {
+        statusBadge = `<span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Present</span>`;
+      } else if (row.status === 'Left') {
+        statusBadge = `<span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">Left</span>`;
+      } else {
+        statusBadge = `<span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30">Absent</span>`;
+      }
 
-      const rawTs = row.timestamp || '';
-      const isoTs = (rawTs.includes('Z') || rawTs.includes('+')) ? rawTs : rawTs.replace(' ', 'T') + 'Z';
-      const timeStr = new Date(isoTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+      const entryStr = formatLocalTimeFromUtc(row.entry_time);
+      const exitStr = formatLocalTimeFromUtc(row.exit_time);
 
       return `
-        <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-800/80 flex items-center justify-between">
-          <div class="flex items-center space-x-3">
-            <div class="w-8 h-8 rounded-xl ${isExit ? 'bg-amber-500/10 text-amber-400' : 'bg-emerald-500/10 text-emerald-400'} flex items-center justify-center text-xs font-bold">
-              ${row.student_name.charAt(0)}
-            </div>
-            <div>
-              <div class="flex items-center space-x-2">
-                <h4 class="text-xs font-bold text-white leading-tight">${row.student_name}</h4>
-                <span class="px-1.5 py-0.5 rounded text-[9px] font-black ${isExit ? 'bg-amber-500/20 text-amber-400' : 'bg-emerald-500/20 text-emerald-400'}">
-                  ${isExit ? 'EXIT' : 'ENTRY'}
-                </span>
-              </div>
-              <p class="text-[10px] text-slate-400 font-mono mt-0.5">Roll: ${row.roll_no} • ${row.parent_phone}</p>
-            </div>
-          </div>
-          <div class="text-right flex flex-col items-end">
-            <span class="text-[10px] font-mono text-slate-300">${timeStr}</span>
-            <span class="mt-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold tracking-wide uppercase ${badgeStyle}">
-              ${row.whatsapp_status}
-            </span>
-          </div>
-        </div>
+        <tr class="hover:bg-slate-900/60 transition">
+          <td class="py-2.5 px-4 font-semibold text-white border-r border-slate-800/70">${row.name}</td>
+          <td class="py-2.5 px-4 text-slate-300 border-r border-slate-800/70">${row.father_name || '—'}</td>
+          <td class="py-2.5 px-4 text-center border-r border-slate-800/70">${statusBadge}</td>
+          <td class="py-2.5 px-4 text-center font-mono text-slate-300 border-r border-slate-800/70">${entryStr}</td>
+          <td class="py-2.5 px-4 text-center font-mono text-slate-300">${exitStr}</td>
+        </tr>
       `;
     }).join('');
   } catch (err) {
-    container.innerHTML = `<div class="text-center py-6 text-xs text-rose-400">Failed to load attendance logs.</div>`;
+    container.innerHTML = `<tr><td colspan="5" class="text-center py-6 text-xs text-rose-400">Failed to load attendance register.</td></tr>`;
+  }
+}
+
+// Export Multi-Sheet Daily Attendance Report (.xlsx)
+async function exportDailyRegisterToExcel() {
+  if (typeof XLSX === 'undefined') {
+    alert("Excel library is still loading. Please check your internet connection and try again.");
+    return;
+  }
+
+  try {
+    const res = await fetch(`${getApiBaseUrl()}/api/attendance/export-daily`);
+    const { students, logs } = await res.json();
+
+    if (!students || students.length === 0) {
+      alert("No students found to export.");
+      return;
+    }
+
+    const byDate = {};
+    const todayKey = getLocalDateKey(new Date());
+    byDate[todayKey] = {};
+
+    for (const l of (logs || [])) {
+      const rawTs = l.timestamp || '';
+      const isoTs = (rawTs.includes('Z') || rawTs.includes('+')) ? rawTs : rawTs.replace(' ', 'T') + 'Z';
+      const dt = new Date(isoTs);
+      if (isNaN(dt.getTime())) continue;
+
+      const dateKey = getLocalDateKey(dt);
+      if (!byDate[dateKey]) byDate[dateKey] = {};
+      if (!byDate[dateKey][l.student_id]) byDate[dateKey][l.student_id] = { entry_time: null, exit_time: null };
+
+      if (l.type === 'ENTRY' && !byDate[dateKey][l.student_id].entry_time) {
+        byDate[dateKey][l.student_id].entry_time = l.timestamp;
+      } else if (l.type === 'EXIT') {
+        byDate[dateKey][l.student_id].exit_time = l.timestamp;
+      }
+    }
+
+    const sortedDates = Object.keys(byDate).sort((a, b) => b.localeCompare(a));
+    const wb = XLSX.utils.book_new();
+    const usedSheetNames = new Set();
+
+    for (const dateKey of sortedDates) {
+      const dayMap = byDate[dateKey];
+      const rows = students.map(s => {
+        const rec = dayMap[s.id] || { entry_time: null, exit_time: null };
+        let status = 'Absent';
+        if (rec.exit_time) status = 'Left';
+        else if (rec.entry_time) status = 'Present';
+
+        return {
+          'Student Name': s.name,
+          "Father's Name": s.father_name || '—',
+          'Status': status,
+          'Entry Time': formatLocalTimeFromUtc(rec.entry_time),
+          'Exit Time': formatLocalTimeFromUtc(rec.exit_time)
+        };
+      });
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      ws['!cols'] = [
+        { wch: 24 },
+        { wch: 24 },
+        { wch: 12 },
+        { wch: 14 },
+        { wch: 14 }
+      ];
+
+      let sheetName = formatSheetDateName(dateKey).substring(0, 31);
+      if (usedSheetNames.has(sheetName)) {
+        sheetName = `${sheetName} (${dateKey.slice(0, 4)})`.substring(0, 31);
+      }
+      usedSheetNames.add(sheetName);
+      XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    }
+
+    XLSX.writeFile(wb, `DOT_CMC_Attendance_Report_${todayKey}.xlsx`);
+  } catch (err) {
+    alert("Failed to export daily report: " + err.message);
   }
 }
 
