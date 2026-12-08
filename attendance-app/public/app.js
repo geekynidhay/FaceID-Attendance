@@ -377,7 +377,11 @@ async function getCameraStreamWithFacing(facingMode, width = 640, height = 480) 
   // Give Android Camera HAL a brief moment to release hardware after stopping previous stream
   await new Promise(r => setTimeout(r, 150));
 
-  let targetDeviceId = null;
+  const attempts = [
+    { video: { facingMode: { exact: facingMode }, width: { ideal: width }, height: { ideal: height } }, audio: false }
+  ];
+
+  // Fallback: enumerateDevices if facingMode exact is not supported
   try {
     if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
       const devices = await navigator.mediaDevices.enumerateDevices();
@@ -389,11 +393,7 @@ async function getCameraStreamWithFacing(facingMode, width = 640, height = 480) 
           facingMode === 'environment' ? backRegex.test(d.label) : frontRegex.test(d.label)
         );
         if (matched) {
-          targetDeviceId = matched.deviceId;
-        } else {
-          targetDeviceId = facingMode === 'environment'
-            ? videoDevices[videoDevices.length - 1].deviceId
-            : videoDevices[0].deviceId;
+          attempts.push({ video: { deviceId: { exact: matched.deviceId }, width: { ideal: width }, height: { ideal: height } }, audio: false });
         }
       }
     }
@@ -401,11 +401,6 @@ async function getCameraStreamWithFacing(facingMode, width = 640, height = 480) 
     console.warn('enumerateDevices failed:', e);
   }
 
-  const attempts = [];
-  if (targetDeviceId) {
-    attempts.push({ video: { deviceId: { exact: targetDeviceId }, width: { ideal: width }, height: { ideal: height } }, audio: false });
-  }
-  attempts.push({ video: { facingMode: { exact: facingMode }, width: { ideal: width }, height: { ideal: height } }, audio: false });
   attempts.push({ video: { facingMode: { ideal: facingMode }, width: { ideal: width }, height: { ideal: height } }, audio: false });
   attempts.push({ video: true, audio: false });
 
