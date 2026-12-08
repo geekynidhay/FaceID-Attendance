@@ -1479,7 +1479,9 @@ async function loadAttendanceLogs() {
         ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
         : 'bg-rose-500/10 text-rose-400 border border-rose-500/20';
 
-      const timeStr = new Date(row.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+      const rawTs = row.timestamp || '';
+      const isoTs = (rawTs.includes('Z') || rawTs.includes('+')) ? rawTs : rawTs.replace(' ', 'T') + 'Z';
+      const timeStr = new Date(isoTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
 
       return `
         <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-800/80 flex items-center justify-between">
